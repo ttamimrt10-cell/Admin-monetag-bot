@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Admin Panel</title>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-database-compat.js"></script>
+<style>
+body { font-family: Arial; background:#0f172a; color:white; text-align:center; padding:20px;}
+.container { max-width: 700px; margin:auto; background:#1e293b; padding:20px; border-radius:15px; }
+h1,h2,h3 { color:#38bdf8; }
+input, select { padding:10px; margin:5px 0; border-radius:8px; border:none; width:90%; }
+button { padding:10px 20px; border:none; border-radius:8px; background:#38bdf8; color:black; font-weight:bold; cursor:pointer; margin:5px; }
+table { width:100%; border-collapse:collapse; margin-top:15px; }
+th, td { border:1px solid #334155; padding:5px; }
+th { background:#334155; }
+</style>
+</head>
+<body>
+
+<div class="container" id="loginContainer">
+<h1>Admin Login</h1>
+<input type="password" id="adminPass" placeholder="Enter Password">
+<br>
+<button onclick="checkPassword()">Login</button>
+</div>
+
+<div class="container" id="adminPanel" style="display:none;">
+<h1>Admin Panel</h1>
+
+<h3>Monetag & Withdraw Config</h3>
+<input type="text" id="zoneId" placeholder="Monetag Zone ID">
+<input type="text" id="withdrawChannel" placeholder="Withdraw Channel">
+
+<h3>Payment Methods</h3>
+<input type="text" id="newPaymentMethod" placeholder="Add Payment Method">
+<button onclick="addPaymentMethod()">Add</button>
+<button onclick="removePaymentMethod()">Remove</button>
+<br>
+<input type="text" id="activePaymentMethod" placeholder="Set Active Payment Method">
+<button onclick="setActivePaymentMethod()">Set Active</button>
+
+<h3>Users</h3>
+<table>
+<thead><tr><th>Username</th><th>Balance</th><th>Referrals</th><th>Actions</th></tr></thead>
+<tbody id="userTable"></tbody>
+</table>
+
+<h3>Withdraw Requests</h3>
+<table>
+<thead><tr><th>User</th><th>Amount</th><th>Method</th><th>Status</th><th>Action</th></tr></thead>
+<tbody id="withdrawTable"></tbody>
+</table>
+</div>
+
+<script>
+// Admin Password
+const correctPass = "01758026497";
+const loginContainer = document.getElementById("loginContainer");
+const adminPanelDiv = document.getElementById("adminPanel");
+
+function checkPassword(){
+  const val = document.getElementById("adminPass").value;
+  if(val === correctPass){
+    loginContainer.style.display="none";
+    adminPanelDiv.style.display="block";
+  } else { alert("Wrong Password ❌"); }
+}
+
+// Firebase Config (Ready)
+const firebaseConfig = {
+  databaseURL: "https://monetag-c4a04-default-rtdb.firebaseio.com/",
+  projectId: "1:695671362264:android:5d0f1e6416a87b6ea7bdad"
+};
+firebase.initializeApp(firebaseConfig);
+const db = firebase.database();
+
+// Users Table
+function loadUsers(){
+  db.ref("users").on("value", snap=>{
+    const data = snap.val() || {};
+    const tbody = document.getElementById("userTable");
+    tbody.innerHTML="";
+    for(let uid in data){
+      let u = data[uid];
+      tbody.innerHTML += `<tr>
+        <td>${u.username}</td>
+        <td><input type='number' value='${u.balance}' onchange='updateBalance("${uid}",this.value)'></td>
+        <td>${u.referrals}</td>
+        <td><button onclick='deleteUser("${uid}")'>Delete</button></td>
+      </tr>`;
+    }
+  });
+}
+loadUsers();
+function updateBalance(uid,val){ db.ref("users/"+uid).update({balance:Number(val)}); }
+function deleteUser(uid){ db.ref("users/"+uid).remove(); }
+
+// Withdraw Table
+function loadWithdraws(){
+  db.ref("withdraws").on("value", snap=>{
+    const data = snap.val() || {};
+    const tbody = document.getElementById("withdrawTable");
+    tbody.innerHTML="";
+    for(let wid in data){
+      let w = data[wid];
+      tbody.innerHTML += `<tr>
+        <td>${w.userId}</td>
+        <td>${w.amount}</td>
+        <td>${w.method}</td>
+        <td>${w.status}</td>
+        <td>
+          <button onclick='approveWithdraw("${wid}")'>Approve</button>
+          <button onclick='rejectWithdraw("${wid}")'>Reject</button>
+        </td>
+      </tr>`;
+    }
+  });
+}
+loadWithdraws();
+
+// Payment Methods
+function addPaymentMethod(){
+  const method = document.getElementById("newPaymentMethod").value;
+  db.ref("config/paymentMethods").once("value",snap=>{
+    let arr = snap.val()||[];
+    if(!arr.includes(method)){ arr.push(method); db.ref("config/paymentMethods").set(arr); alert("Added ✅"); }
+  });
+}
+function removePaymentMethod(){
+  const method = document.getElementById("newPaymentMethod").value;
+  db.ref("config/paymentMethods").once("value",snap=>{
+    let arr = snap.val()||[];
+    arr = arr.filter(m=>m!==method);
+    db.ref("config/paymentMethods").set(arr); alert("Removed ✅");
+  });
+}
+function setActivePaymentMethod(){
+  const method = document.getElementById("activePaymentMethod").value;
+  if(method){ db.ref("config/activePayment").set(method); alert("Active Payment Method set ✅"); }
+}
+
+// Withdraw Approve/Reject
+function approveWithdraw(wid){
+  db.ref("withdraws/"+wid).once("value", snap=>{
+    const req = snap.val();
+    db.ref("users/"+req.userId).once("value", uSnap=>{
+      const balance = uSnap.val().balance || 0;
+      if(balance >= req.amount){
+        db.ref("users/"+req.userId).update({balance: balance - req.amount});
+        db.ref("withdraws/"+wid).update({status:"approved"});
+        alert("Withdraw Approved ✅");
+      } else {
+        db.ref("withdraws/"+wid).update({status:"rejected"});
+        alert("Insufficient balance ❌");
+      }
+    });
+  });
+}
+function rejectWithdraw(wid){ db.ref("withdraws/"+wid).update({status:"rejected"}); }
+</script>
+</body>
+</html>
